@@ -17,6 +17,7 @@
 - Optional encrypted local storage (passphrase unlock)
 - Upload backups to the cloud via Firefox Sync with a session ID
 - Manually download cloud data and overwrite local data (with confirmation)
+- Calibrate internal clock using services such as Google or/and Cloudflare
 - Import/export account data via `otpauth://` URIs, json files or QR codes
 - Reorder accounts by dragging them  
 - Support importing account from Google Authenticator and Microsoft Authenticator
@@ -46,6 +47,7 @@
 3. In **Setting**, you have:
    - Firefox Sync upload
    - Local encryption and vault lock
+   - Clock Sync
    - Permission Setting
    - Debug mode setting and log downloading
   
