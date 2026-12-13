@@ -20,14 +20,27 @@
   .dz-title{font-size:16px;font-weight:600;margin-bottom:6px;}
   .dz-sub{font-size:13px;color:var(--muted);}
   .status{font-size:13px;color:var(--muted);text-align:center;min-height:20px;}
-  .result{background:rgba(63,185,80,0.1);border:1px solid rgba(63,185,80,0.3);border-radius:8px;padding:20px;text-align:center;display:none;flex-direction:column;gap:8px;}
+  .result{background:rgba(63,185,80,0.1);border:1px solid rgba(63,185,80,0.3);border-radius:8px;padding:20px;text-align:center;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;}
   .result.show{display:flex;}
+  .result > *{max-width:100%;text-align:center;overflow-wrap:anywhere;}
   .result-icon{font-size:36px;}
   .result-name{font-size:15px;font-weight:600;color:var(--green);}
   .result-sub{font-size:13px;color:var(--muted);}
   .err{background:rgba(248,81,73,0.1);border:1px solid rgba(248,81,73,0.3);border-radius:8px;padding:14px;font-size:13px;color:var(--red);text-align:center;display:none;}
   .err.show{display:block;}
   .hint{font-size:12px;color:var(--muted);text-align:center;line-height:1.7;}
+  [hidden]{display:none!important;}
+  .review{display:flex;flex-direction:column;gap:16px;}
+  fieldset{border:1px solid var(--border);border-radius:8px;padding:14px;min-width:0;}
+  legend{padding:0 6px;font-weight:600;}
+  label{display:block;margin:8px 0;line-height:1.5;}
+  input[type="password"]{width:100%;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;}
+  button{padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surf);color:var(--text);cursor:pointer;}
+  .passphrase-section button{display:block;margin-top:12px;}
+  button:disabled{opacity:.5;cursor:default;}
+  .primary{background:var(--accent);color:white;}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;}
+  .summary{overflow-wrap:anywhere;font-size:13px;color:var(--muted);}
 </style>
 </head>
 <body>
@@ -36,17 +49,45 @@
   <div class="card">
     <div class="drop-zone" id="dz">
       <div class="dz-icon">&#x1F4C4;</div>
-      <div class="dz-title" id="dzTitle">Drop a JSON file here</div>
-      <div class="dz-sub" id="dzSub">or click to choose a file</div>
+      <div class="dz-title" id="dzTitle" data-i18n="dzTitle">Drop a JSON file here</div>
+      <div class="dz-sub" id="dzSub" data-i18n="dzSub">or click to choose a file</div>
       <input type="file" id="fileInput" accept=".json,application/json"/>
     </div>
-    <div class="status" id="status">Waiting for a JSON file&hellip;</div>
+    <div class="status" id="status" role="status" aria-live="polite">Waiting for a JSON file&hellip;</div>
+    <section id="review" class="review" hidden aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle" data-i18n="confirmTitle">Review Import</h2>
+      <p id="fileSummary" class="summary"></p><p id="accountCount" class="summary"></p>
+      <fieldset><legend data-i18n="importModeLabel">Import Mode</legend>
+        <label><input id="modeMerge" type="radio" name="importMode" value="merge" checked> <span data-i18n="importModeMerge">Add to existing accounts</span></label>
+        <label><input id="modeReplace" type="radio" name="importMode" value="replace"> <span data-i18n="importModeReplace">Replace existing accounts</span></label>
+        <p id="modeHint" class="summary"></p>
+      </fieldset>
+      <fieldset><legend data-i18n="preferencesLabel">Preferences</legend>
+        <div id="preferencesOptions">
+          <label><input id="preferencesKeep" type="radio" name="preferences" checked> <span data-i18n="preferencesKeep">Keep local preferences</span></label>
+          <label><input id="preferencesReplace" type="radio" name="preferences"> <span data-i18n="preferencesReplace">Use preferences from this file</span></label>
+        </div><p id="preferencesHint" class="summary"></p>
+      </fieldset>
+      <div id="fileDecrypt" class="passphrase-section" hidden>
+        <label for="filePassphrase" data-i18n="filePassphraseLabel">File Passphrase</label>
+        <input id="filePassphrase" type="password" autocomplete="off">
+        <button id="decryptFile" type="button" data-i18n="decryptBtn">Decrypt File</button>
+      </div>
+      <div id="localUnlock" class="passphrase-section" hidden>
+        <p class="summary" data-i18n="localUnlockHint">Unlock the local vault before importing these accounts.</p>
+        <label for="localPassphrase" data-i18n="localPassphraseLabel">Local Vault Passphrase</label>
+        <input id="localPassphrase" type="password" autocomplete="off">
+        <button id="unlockLocal" type="button" data-i18n="unlockLocalBtn">Unlock Local Vault</button>
+      </div>
+      <div class="actions"><button id="confirmImport" type="button" class="primary" data-i18n="confirmImportBtn">Confirm Import</button><button id="cancelImport" type="button" data-i18n="cancelImportBtn">Cancel</button></div>
+    </section>
     <div class="result" id="result">
       <div class="result-icon">&#x2705;</div>
       <div class="result-name" id="resultName"></div>
+      <div class="result-sub" id="preferencesResult"></div>
       <div class="result-sub" id="resultSub">Accounts imported — you can close this tab.</div>
     </div>
-    <div class="err" id="err"></div>
+    <div class="err" id="err" role="alert"></div>
   </div>
   <div class="hint" id="pageHint">Supports either { accounts: [...] } or a raw account array JSON.</div>
 </div>

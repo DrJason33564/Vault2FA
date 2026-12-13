@@ -193,10 +193,9 @@ function expandOtpAuthInput(value){
 }
 
 function parseJsonImportAccounts(raw){
-  const parsed = JSON.parse(raw);
-  const source = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.accounts) ? parsed.accounts : null);
-  if(!source) throw new Error('JSON payload must contain an accounts array.');
-  return source.map(normalizeImportedAccountRecord);
+  const file = parseJsonTransfer(raw);
+  if(file.encryptedPayload) throw new Error('Use the JSON import page for encrypted files.');
+  return file.accounts;
 }
 
 function parseUriImportAccounts(raw){
@@ -224,4 +223,16 @@ function parseAccountsForImportData(raw){
   }
   const parsed = parseUriImportAccounts(input);
   return { accounts: parsed.accounts, fail: parsed.fail, inputType: 'uri_lines' };
+}
+
+// Imported copies keep their data but cannot reuse IDs already present in the list.
+function mergeImportedAccounts(existing, incoming){
+  const ids = new Set(existing.map(account => account.id));
+  const copies = incoming.map(account => {
+    const copy = Object.assign({}, account);
+    if(ids.has(copy.id)) copy.id = generateAccountId();
+    ids.add(copy.id);
+    return copy;
+  });
+  return existing.concat(copies);
 }

@@ -28,16 +28,7 @@ function getContextMenuTitle(language, key){
     || key;
 }
 async function resolveContextMenuLanguage(){
-  try {
-    const settings = await browser.storage.local.get('uiLanguage');
-    if(settings && settings.uiLanguage) return resolveLocaleId(settings.uiLanguage);
-  } catch (_) {}
-  try {
-    if(browser.i18n && typeof browser.i18n.getUILanguage === 'function'){
-      return resolveLocaleId(browser.i18n.getUILanguage());
-    }
-  } catch (_) {}
-  return DEFAULT_LOCALE_ID;
+  return window.Vault2FALocales.getPreferredLocaleId();
 }
 async function setupContextMenus(){
   if(!browser.contextMenus || typeof browser.contextMenus.create !== 'function') return;

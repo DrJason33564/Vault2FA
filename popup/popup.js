@@ -1311,8 +1311,7 @@ async function boot(){
   uiTheme = prefs.uiTheme || 'auto';
   await loadAvailableLanguages();
   await loadAccountSettings();
-  const fallbackLocale = availableLanguages[0] ? availableLanguages[0].localeId : DEFAULT_LOCALE_ID;
-  await setLanguage(resolveLocaleId(prefs.uiLanguage || fallbackLocale));
+  await setLanguage(await window.Vault2FALocales.getPreferredLocaleId());
   applyTheme();
   
   await refreshVaultStatus();
@@ -1696,34 +1695,17 @@ byId('btnCopyExport').addEventListener('click', () => {
 byId('btnDownloadExportJson').addEventListener('click', async () => {
   if(!guardVaultUnlocked()) return;
   if(!accounts.length){ toast(t('exportJsonEmpty')); return; }
-  const jsonExport = await sendMessage({ action:'buildJsonExportPayload' });
-  let payload = jsonExport && jsonExport.payload;
-  let exportedMode = 'plaintext';
-  if(vaultStatus.encryptionEnabled){
-    try {
-      const vaultExport = await sendMessage({ action:'getEncryptedPayloadForExport' });
-      const encryptedPayload = vaultExport && vaultExport.payload;
-      const hasEncryptedPayload = !!(vaultExport && vaultExport.hasPayload);
-      await debugInfo('Popup JSON export encryption status checked', {
-        encryptionEnabled: !!vaultStatus.encryptionEnabled,
-        hasEncryptedPayload,
-      });
-      if(hasEncryptedPayload){
-        const confirmText = tf('exportJsonEncrypted', 'Local vault is encrypted. Export as encrypted?');
-        const shouldExportEncrypted = window.confirm(confirmText);
-        await debugInfo('Popup JSON export mode confirmed', {
-          shouldExportEncrypted,
-        });
-        if(shouldExportEncrypted){
-          payload = encryptedPayload;
-          exportedMode = 'encrypted';
-        }
-      }
-    } catch (err){
-      await debugInfo('Popup JSON export encryption check failed', {
-        error: toDebugEnglishMessage(err && err.message ? err.message : String(err)),
-      });
-    }
+  const exportedMode = vaultStatus.encryptionEnabled
+    && window.confirm(tf('exportJsonEncrypted', 'Local vault is encrypted. Export as encrypted?'))
+    ? 'encrypted' : 'plaintext';
+  let payload;
+  try {
+    const jsonExport = await sendMessage({ action: 'buildJsonExportPayload', encrypted: exportedMode === 'encrypted' });
+    payload = jsonExport.payload;
+  } catch(error){
+    await debugInfo('Popup JSON export failed', { mode: exportedMode, error: toDebugEnglishMessage(error.message) });
+    toast(error.message);
+    return;
   }
   debugInfo('Popup JSON export requested', {
     mode: exportedMode,
@@ -2086,4 +2068,13 @@ byId('unlockPassphrase').addEventListener('keydown', e => { if(e.key === 'Enter'
 boot().catch(err => {
   console.error(err);
   toast(t('popupLoadFailed'));
+});
+
+// Imports can update settings while the action popup is open.
+browser.storage.onChanged.addListener((changes, area) => {
+  if(area !== 'local') return;
+  if(changes.uiLanguage && changes.uiLanguage.newValue !== uiLanguage) setLanguage(changes.uiLanguage.newValue).catch(() => {});
+  if(changes.uiTheme) setTheme(changes.uiTheme.newValue, false);
+  if(changes.syncSettings) loadSyncSettings().catch(() => {});
+  if(changes.featureSettings) loadFeatureSettings().catch(() => {});
 });

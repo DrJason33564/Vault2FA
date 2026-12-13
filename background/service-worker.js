@@ -17,5 +17,6 @@ importScripts(
   'sync.js',
   'autofill-background.js',
   'context-menu.js',
+  'json-transfer.js',
   'background.js'
 );

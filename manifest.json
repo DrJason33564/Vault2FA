@@ -32,6 +32,7 @@
       "background/sync.js",
       "background/autofill-background.js",
       "background/context-menu.js",
+      "background/json-transfer.js",
       "background/background.js"
     ]
   },
@@ -42,7 +43,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "locales/*.lang"
+        "locales/*.lang",
+        "locales/lang.conf"
       ],
       "matches": [
         "<all_urls>"

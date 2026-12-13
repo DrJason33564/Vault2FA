@@ -325,11 +325,7 @@ async function downloadFromSync(sessionId, options = {}){
       err.code = 'NEED_ENCRYPTED_CONFIRM';
       throw err;
     }
-    await setEncryptedPayload(encryptedPayload);
-    await clearPlainAccounts();
-    await persistSessionUnlockState(null);
-    await clearVaultAutoLockAlarm();
-    await setVaultSettings({ encryptionEnabled: true, salt: null, lastUnlockedAt: null });
+    await replaceEncryptedVault(encryptedPayload);
   } else {
     await setLocalAccounts(accounts);
   }

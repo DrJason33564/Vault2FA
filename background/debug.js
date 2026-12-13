@@ -39,6 +39,10 @@ function redactSecrets(value){
   if(typeof value !== 'object') return value;
   const out = {};
   for(const [key, raw] of Object.entries(value)){
+    if(/passphrase|password|keyJwk|rawText|^data$|^payload$/i.test(key)){
+      out[key] = '[redacted]';
+      continue;
+    }
     if(/^secret$/i.test(key)){
       out[key] = maskSecretValue(raw);
       continue;
@@ -47,7 +51,27 @@ function redactSecrets(value){
   }
   return out;
 }
-async function appendDebugInfo(message, context){
+let debugLogTail = Promise.resolve();
+function appendDebugInfo(message, context){
+  // Page and background events may arrive together; serialize read/append/write.
+  const write = debugLogTail.then(() => writeDebugInfo(message, context));
+  debugLogTail = write.catch(() => {});
+  return write;
+}
+
+async function appendDebugInfoSafely(message, context){
+  try { await appendDebugInfo(message, context); }
+  catch (_) { /* Diagnostics must not change the outcome of an import. */ }
+}
+
+function getDebugErrorInfo(error){
+  const code = error && typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
+    ? error.code : 'UNKNOWN_ERROR';
+  const names = ['Error', 'TypeError', 'SyntaxError', 'OperationError', 'QuotaExceededError', 'NetworkError', 'NotAllowedError'];
+  return { errorCode: code, errorType: names.includes(error && error.name) ? error.name : 'Error' };
+}
+
+async function writeDebugInfo(message, context){
   const debug = await getDebugSettings();
   if(!debug.enabled) return;
   const stamp = new Date().toISOString();

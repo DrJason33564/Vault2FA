@@ -2,18 +2,26 @@
 'use strict';
 
 (() => {
+  if(window.Vault2FALocales) return;
   const cache = new Map();
   let localeIndexPromise = null;
   const DEFAULT_LOCALE_ID = 'en-US';
 
   function normalizeLanguage(value){
-    return String(value || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    return String(value || '').trim().replace(/_/g, '-').split('-')[0].toLowerCase();
   }
 
   function localeIdFromLanguage(language){
-    const raw = String(language || '').trim();
-    if(raw.includes('-')) return normalizeLocaleCandidate(raw);
-    return normalizeLanguage(raw) === 'zh' ? 'zh-CN' : DEFAULT_LOCALE_ID;
+    const raw = normalizeLocaleCandidate(language);
+    const aliases = { en: 'en-US', zh: 'zh-CN', de: 'de-DE', es: 'es-ES', ru: 'ru-RU', pt: 'pt-PT' };
+    return aliases[raw] || raw || DEFAULT_LOCALE_ID;
+  }
+
+  // Hints opt into alternatives; other translation values keep literal pipes.
+  function pickHint(value, fallback = ''){
+    const choices = String(value || '').split('|').map(text => text.trim()).filter(Boolean);
+    if(!choices.length) return String(fallback || '').split('|').map(text => text.trim()).find(Boolean) || '';
+    return choices[Math.floor(Math.random() * choices.length)];
   }
 
   function decodeValue(raw){
@@ -70,15 +78,22 @@
   }
 
   function normalizeLocaleCandidate(value){
-    const raw = String(value || '').trim();
+    const raw = String(value || '').trim().replace(/_/g, '-');
     if(!raw) return '';
-    if(raw.includes('-')){
-      const [lang, region] = raw.split('-');
-      if(!lang) return raw;
-      if(!region) return lang.toLowerCase();
-      return `${lang.toLowerCase()}-${region.toUpperCase()}`;
-    }
-    return raw.toLowerCase();
+    try { return Intl.getCanonicalLocales(raw)[0] || ''; }
+    catch (_) { return ''; }
+  }
+
+  async function matchLocale(value){
+    const ids = await discoverLocaleIds();
+    const candidate = normalizeLocaleCandidate(value);
+    const exact = ids.find(id => id.toLowerCase() === candidate.toLowerCase());
+    if(exact) return exact;
+    const language = normalizeLanguage(candidate);
+    const preferred = localeIdFromLanguage(language);
+    return ids.find(id => id === preferred)
+      || ids.find(id => normalizeLanguage(id) === language)
+      || DEFAULT_LOCALE_ID;
   }
 
   async function discoverLocaleIds(){
@@ -108,17 +123,23 @@
     return promise;
   }
 
+  let initializationPromise = null;
   async function getPreferredLocaleId(){
-    try {
-      const result = await browser.storage.local.get('uiLanguage');
-      if(result && result.uiLanguage) return localeIdFromLanguage(result.uiLanguage);
-    } catch (_) {}
-    try {
-      if(browser.i18n && typeof browser.i18n.getUILanguage === 'function'){
-        return localeIdFromLanguage(browser.i18n.getUILanguage());
-      }
-    } catch (_) {}
-    return DEFAULT_LOCALE_ID;
+    const stored = await browser.storage.local.get('uiLanguage');
+    if(stored.uiLanguage) return matchLocale(stored.uiLanguage);
+    if(!initializationPromise){
+      initializationPromise = (async () => {
+        const detected = browser.i18n && browser.i18n.getUILanguage
+          ? browser.i18n.getUILanguage() : (globalThis.navigator && navigator.language);
+        const localeId = await matchLocale(detected);
+        // Recheck after async discovery so a user choice/import always wins.
+        const latest = await browser.storage.local.get('uiLanguage');
+        if(latest.uiLanguage) return matchLocale(latest.uiLanguage);
+        await browser.storage.local.set({ uiLanguage: localeId });
+        return localeId;
+      })().finally(() => { initializationPromise = null; });
+    }
+    return initializationPromise;
   }
 
   async function getSection(sectionName, language){
@@ -148,6 +169,8 @@
   window.Vault2FALocales = {
     DEFAULT_LOCALE_ID,
     normalizeLanguage,
+    matchLocale,
+    pickHint,
     localeIdFromLanguage,
     loadLocaleById,
     getPreferredLocaleId,

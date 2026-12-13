@@ -2,7 +2,13 @@
 'use strict';
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  (async () => {
+  const handleMessage = async () => {
+    await window.Vault2FALocales.getPreferredLocaleId();
+    if(['inspectJsonImport', 'importAccountsFromJson', 'buildJsonExportPayload'].includes(message.action)
+      && (!sender || sender.id !== browser.runtime.id || !String(sender.url || '').startsWith(browser.runtime.getURL('')))){
+      sendResponse({ success: false, error: 'Permission denied.', code: 'PERMISSION_DENIED' });
+      return;
+    }
     const autofillDenied = await guardAutofillMessage(message, sender);
     if(autofillDenied){
       sendResponse(autofillDenied);
@@ -104,20 +110,13 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case 'buildJsonExportPayload': {
-        const accounts = await getLocalAccounts();
-        const records = accounts.map(account => normalizeStoredAccountRecord(account));
-        sendResponse({
-          success: true,
-          payload: {
-            format: 'vault2fa-accounts',
-            version: 1,
-            exportedAt: new Date().toISOString(),
-            accounts: records,
-          },
-        });
+        sendResponse({ success: true, payload: await buildJsonTransferExport({ encrypted: !!message.encrypted }) });
         return;
       }
-
+      case 'inspectJsonImport': {
+        sendResponse(await inspectJsonTransfer(message));
+        return;
+      }
       case 'normalizeAccountForPopup': {
         const account = normalizeImportedAccountRecord(message.account || {});
         sendResponse({ success: true, account });
@@ -130,115 +129,23 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
+      case 'cancelContextQr': {
+        sendResponse(cancelContextQr(message, sender));
+        return;
+      }
+      case 'getContextQrImage': {
+        sendResponse(await getContextQrImage(message, sender));
+        return;
+      }
       case 'addAccountsFromQrPayload': {
-        const parsed = parseAccountsForImportData(message.payload || '');
-        if(!parsed.accounts.length) throw new Error('No QR code data was found.');
-        const existing = await getLocalAccounts();
-        const merged = existing.concat(parsed.accounts);
-        await setLocalAccounts(merged);
-        await touchVaultActivity();
-        const sync = { skipped: true, reason: 'timer_only' };
-        await appendDebugInfo('addAccountsFromQrPayload stored successfully', {
-          importedCount: parsed.accounts.length,
-          failedCount: parsed.fail,
-          totalAccounts: merged.length,
-        });
-        sendResponse({
-          success: true,
-          accounts: parsed.accounts,
-          importedCount: parsed.accounts.length,
-          failedCount: parsed.fail,
-          sync,
-          settings: await getSyncSettings(),
-        });
+        sendResponse(await addAccountsFromQrPayload(message, sender));
         return;
       }
 
-      case 'addAccountFromQr': {
-        const incoming = message.account || {};
-        await appendDebugInfo('addAccountFromQr request received', {
-          account: {
-            id: String(incoming.id || ''),
-            type: incoming.type === 'hotp' ? 'hotp' : 'totp',
-            issuer: String(incoming.issuer || ''),
-            label: String(incoming.label || ''),
-            algorithm: String(incoming.algorithm || 'SHA1'),
-            digits: Number(incoming.digits || 6),
-            period: incoming.period != null ? Number(incoming.period) : undefined,
-            counter: incoming.counter != null ? Number(incoming.counter) : undefined,
-            autofillPatterns: Array.isArray(incoming.autofillPatterns) ? incoming.autofillPatterns : [],
-            secretLength: String(incoming.secret || '').length,
-          },
-        });
-        const account = normalizeImportedAccountRecord(incoming);
-
-        const accounts = await getLocalAccounts();
-        accounts.push(account);
-        await setLocalAccounts(accounts);
-        await touchVaultActivity();
-
-        const sync = { skipped: true, reason: 'timer_only' };
-        await appendDebugInfo('addAccountFromQr stored successfully', {
-          accountId: account.id,
-          label: account.label,
-          issuer: account.issuer,
-          totalAccounts: accounts.length,
-        });
-        sendResponse({ success: true, account, sync, settings: await getSyncSettings() });
-        return;
-      }
       case 'importAccountsFromJson': {
-        let encryptedPayload = message && message.encryptedPayload;
-        let source = Array.isArray(message.accounts) ? message.accounts : [];
-        if(message && typeof message.rawText === 'string'){
-          const parsed = JSON.parse(message.rawText);
-          if(hasPayloadHeaderFields(parsed) && typeof parsed.data === 'string' && parsed.data){
-            encryptedPayload = parsed;
-          } else {
-            source = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.accounts) ? parsed.accounts : []);
-          }
-        }
-        if(hasPayloadHeaderFields(encryptedPayload) && typeof encryptedPayload.data === 'string' && encryptedPayload.data){
-          await setEncryptedPayload(encryptedPayload);
-          await clearPlainAccounts();
-          unlockedCrypto = null;
-          await setVaultSettings({ encryptionEnabled: true, salt: null, lastUnlockedAt: null });
-          await refreshAutofillInjectionForOpenTabs();
-          await appendDebugInfo('importAccountsFromJson stored encrypted payload and locked vault', {
-            header: getPayloadHeaderForLog(encryptedPayload),
-          });
-          sendResponse({
-            success: true,
-            importedEncrypted: true,
-            importedCount: 0,
-            totalAccounts: 0,
-            settings: await getSyncSettings(),
-          });
-          return;
-        }
-        if(!source.length) throw new Error('No accounts provided.');
-        const normalized = source.map(normalizeImportedAccountRecord);
-        const existing = await getLocalAccounts();
-        const merged = existing.concat(normalized);
-        await setLocalAccounts(merged);
-        await appendDebugInfo('importAccountsFromJson stored successfully', {
-          importedCount: normalized.length,
-          totalAccounts: merged.length,
-        });
-        sendResponse({ success: true, importedEncrypted: false, importedCount: normalized.length, totalAccounts: merged.length, settings: await getSyncSettings() });
+        sendResponse(await importJsonTransfer(message));
         return;
       }
-      case 'getEncryptedPayloadForExport': {
-        const payload = await getEncryptedPayload();
-        await appendDebugInfo('getEncryptedPayloadForExport requested', {
-          hasPayload: !!payload,
-          header: getPayloadHeaderForLog(payload),
-        });
-        sendResponse({ success: true, payload, hasPayload: hasPayloadHeaderFields(payload) && typeof payload.data === 'string' && !!payload.data });
-        return;
-      }
-
-
       case 'getAccountsForAutofill': {
         const hostname = String(message.hostname || '').trim().toLowerCase();
         let accounts = [];
@@ -333,7 +240,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       case 'appendDebugInfo': {
-        await appendDebugInfo(String(message.message || ''), message.context);
+        await appendDebugInfoSafely(String(message.message || ''), message.context);
         sendResponse({ success: true });
         return;
       }
@@ -379,12 +286,19 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       default:
         sendResponse({ success: false, error: 'Unknown action.' });
     }
-  })().catch(async err => {
-    await appendDebugInfo('Background message handler error', {
+  };
+  const serialized = ['saveAccounts', 'saveSyncSettings', 'saveFeatureSettings',
+    'uploadSyncNow', 'downloadSyncToLocal', 'unlockVault', 'lockVault', 'enableEncryption',
+    'disableEncryption', 'saveVaultTimerSettings', 'buildJsonExportPayload'].includes(message && message.action);
+  (serialized ? queueVaultOperation(handleMessage) : handleMessage()).catch(async err => {
+    const isJsonTransfer = ['inspectJsonImport', 'importAccountsFromJson'].includes(message && message.action);
+    await appendDebugInfoSafely('Background message handler error', {
       action: message && message.action ? message.action : '(unknown)',
-      error: err && err.message ? err.message : String(err),
-      stack: err && err.stack ? err.stack : null,
-      request: message,
+      ...(isJsonTransfer ? getDebugErrorInfo(err) : {
+        error: err && err.message ? err.message : String(err),
+        stack: err && err.stack ? err.stack : null,
+        request: message,
+      }),
     });
     sendResponse({ success: false, error: err && err.message ? err.message : String(err), code: err && err.code ? err.code : undefined });
   });
@@ -399,7 +313,7 @@ if(browser.tabs && typeof browser.tabs.onUpdated !== 'undefined'){
   });
 }
 
-setupContextMenus().catch(() => {});
+window.Vault2FALocales.getPreferredLocaleId().then(setupContextMenus).catch(() => {});
 if(browser.runtime && browser.runtime.onInstalled){
   browser.runtime.onInstalled.addListener(() => {
     setupContextMenus().catch(() => {});
@@ -417,7 +331,7 @@ if(browser.contextMenus && browser.contextMenus.onClicked){
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if(!info) return;
     if(info.menuItemId === QR_CONTEXT_MENU_ID){
-      openQrScannerForImageUrl(info.srcUrl).catch(() => {});
+      openInpageQrScanner(info, tab).catch(() => {});
       return;
     }
     if(info.menuItemId === AUTOFILL_CONTEXT_MENU_ID){
@@ -429,13 +343,13 @@ if(browser.alarms && browser.alarms.onAlarm){
   browser.alarms.onAlarm.addListener((alarm) => {
     if(!alarm) return;
     if(alarm.name === VAULT_AUTO_LOCK_ALARM){
-      lockVault('auto_timer_expired').catch(() => {});
+      queueVaultOperation(() => lockVault('auto_timer_expired')).catch(() => {});
       return;
     }
     if(alarm.name === SYNC_AUTO_UPLOAD_ALARM){
       (async () => {
         try {
-          await runAutoUploadTick();
+          await queueVaultOperation(runAutoUploadTick);
         } catch (err) {
           await appendDebugInfo('Sync auto upload alarm failed', {
             error: err && err.message ? err.message : String(err),

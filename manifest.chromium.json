@@ -30,7 +30,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "locales/*.lang"
+        "locales/*.lang",
+        "locales/lang.conf"
       ],
       "matches": [
         "<all_urls>"

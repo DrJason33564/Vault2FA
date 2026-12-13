@@ -67,6 +67,16 @@ Exporting account data from Microsoft Authenticator is a bit more troublesome. S
 5. If using `Microsoft-Authenticator-Export.zip`, execute `dump.bat` ; if using local Python environment, run `python dump.py`
 6. If executed successfully, `output_[timestamp].json` will appear in the current directory. Open it with a text editor. `otpauthstr` string is the standard `otpauth://` URI we need, just import it in Vault2FA
 
+### JSON backup and restore
+
+- JSON exports use format v2 and include accounts plus `preferences`: language, theme, sync choices, and the three permission feature switches.
+- Encrypted exports store accounts in `encryptedPayload`; preferences remain in the plaintext outer object. The encryption payload and Sync protocol retain version 1.
+- The JSON import page checks the file before you confirm adding or replacing accounts and whether to restore its preferences. It also accepts v1 exports, legacy encrypted payloads, raw account arrays, and `{ accounts: [...] }`.
+- Adding accounts from an encrypted file requires successful decryption with its file passphrase. A locked local vault must be unlocked separately on the same page. Encrypted replacement locks the vault, which then requires the file passphrase to unlock.
+- Right-click QR scanning displays results in the current page when injection is available, with a scanner-tab fallback for restricted pages.
+- With no saved language, the browser UI language is matched against the available packs, falling back to `en-US`.
+- The JSON import and QR scanner `hint` values support alternatives separated by `|`. One is chosen on page load and kept through theme and state changes.
+
 ### Security Notes
 
 - Keep exported URIs, sync session IDs, and vault passphrases secure  
