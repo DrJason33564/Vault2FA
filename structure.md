@@ -218,7 +218,7 @@ OTP、账号标准化、URI 构建和导入解析工具。
 主要职责：
 
 - 根据账号生成 TOTP/HOTP 当前验证码。
-- 生成 popup 展示用验证码对象，包含 remaining、period、nextRefreshAt 等字段。
+- 生成 popup 展示用验证码对象，包含 remainingMs、period 等字段。
 - 输入 secret 支持 base32、base64、hex、utf8、latin1，并在导入/新增阶段统一标准化为 Base32。
 - 已存账号读取时按 Base32 处理。
 - 构建 `otpauth://` URI。
@@ -236,7 +236,7 @@ JSON 文件传输业务模块；后台入口只负责路由。
 - `parseJsonTransfer()`：统一识别 v1/v2、独立加密载荷、原始数组及无版本账号对象；粘贴 JSON 也复用此解析器，但不应用首选项。
 - `inspectJsonTransfer()`：无账号写入的文件检查，可验证文件口令并返回解密后的账号数量。
 - `importJsonTransfer()`：通过密码库共享队列串行执行导入，提交前再次校验；复用账号标准化、`mergeImportedAccounts()`、本地加密存储、各模块设置 setter 与定时器。
-- `validateTransferPreferences()` / `applyTransferPreferences()`：只迁移语言、主题、同步选择和三个功能开关；缺失字段保留本地值，忽略未知字段，不迁移时间戳、密钥或解锁状态。
+- `validateTransferPreferences()` / `applyTransferPreferences()`：迁移语言、主题、账号同步、功能开关和时钟同步设置；缺失字段保留本地值，忽略未知字段。校准值、运行记录、密钥和解锁状态留在本机。
 - 写入失败时恢复涉及的 storage key 和 session 解锁状态，并刷新菜单、注入及定时器。
 - 通过现有 debug 开关记录检查、解密、导入计划、账号写入、排序重置、首选项应用、运行时刷新及回滚；页面和后台以 `traceId` 关联同次文件导入，记录阶段、数量、耗时与错误码。
 
@@ -470,7 +470,7 @@ Google Authenticator migration URI 解码工具。
    - 已存 secret 按 Base32 读取。
    - HOTP 使用 counter 生成验证码。
    - TOTP 使用 period 生成验证码，并计算剩余时间。
-5. 返回 code、remaining、period、counter、type、digits、nextRefreshAt 等给 popup。
+5. 返回 code、remainingMs、period、counter、type、digits 等给 popup。
 
 ### 8. 自动填充验证码
 
@@ -564,7 +564,7 @@ JSON 导入页另记录：页面初始化、文件选择/读取/拒绝、确认�
 
 ## 三、JSON v2 与验证
 
-外层 `format` 为 `vault2fa-accounts`，`version` 为 `2`，包含 `exportedAt`、`preferences` 以及互斥的 `accounts` / `encryptedPayload`。`preferences` 包含 `uiLanguage`、`uiTheme`、`syncSettings`（enabled/sessionId/intervalMinutes/useEncryptedPayload）和 `featureSettings`（autofillEnabled/rightclickEnabled/rightclickAutofillEnabled）。首选项在加密导出中仍是明文；加密载荷和 Sync 协议版本保持为 1。
+外层 `format` 为 `vault2fa-accounts`，`version` 为 `2`，包含 `exportedAt`、`preferences` 以及互斥的 `accounts` / `encryptedPayload`。`preferences` 包含 `uiLanguage`、`uiTheme`、`syncSettings`（enabled/sessionId/intervalMinutes/useEncryptedPayload）、`featureSettings`（autofillEnabled/rightclickEnabled/rightclickAutofillEnabled）和 `clockSyncSettings`（enabled/sources/maxOffsetSeconds/intervalMinutes）。首选项在加密导出中仍是明文；加密载荷和 Sync 协议版本保持为 1。
 
 运行无依赖回归测试：
 

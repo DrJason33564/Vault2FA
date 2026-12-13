@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
-function buildAutofillCodeInfo(account){
+function buildAutofillCodeInfo(account, timestamp){
   const type = account && account.type === 'hotp' ? 'hotp' : 'totp';
   const algorithm = String((account && account.algorithm) || 'SHA1');
   const digits = Math.max(6, Number((account && account.digits) || 6));
@@ -16,10 +16,12 @@ function buildAutofillCodeInfo(account){
   }
   const period = Math.max(1, Number((account && account.period) || 30));
   const otp = new OTPAuth.TOTP({ secret: otpSecret, algorithm, digits, period });
-  const code = otp.generate();
-  const nowSeconds = Date.now() / 1000;
-  const remaining = Math.max(0, Math.ceil(period - (nowSeconds % period)) % period || period);
-  return { code, type, digits, algorithm, counter: null, period, remaining };
+  const code = otp.generate({ timestamp });
+  // Use the same timestamp for the code and its expiration at the next period boundary.
+  const periodMs = period * 1000;
+  const remainingMs = periodMs - (timestamp % periodMs);
+  const remaining = Math.ceil(remainingMs / 1000);
+  return { code, type, digits, algorithm, counter: null, period, remaining, remainingMs };
 }
 
 function generateAccountId(){
@@ -76,24 +78,18 @@ function buildOtpAuthUriForAccount(account){
   return otp.toString();
 }
 
-function buildDisplayCodeInfo(account){
+function buildDisplayCodeInfo(account, timestamp){
   const id = String(account && account.id || '');
-  const generatedAt = Date.now();
   try {
-    const info = buildAutofillCodeInfo(account);
+    const info = buildAutofillCodeInfo(account, timestamp);
     return {
       id,
       code: info.code,
-      baseRemaining: info.remaining,
-      remaining: info.remaining,
+      remainingMs: info.remainingMs,
       period: info.period,
       counter: info.counter != null ? Number(info.counter) : undefined,
       type: info.type,
       digits: info.digits,
-      generatedAt,
-      nextRefreshAt: info.type === 'totp' && info.remaining != null
-        ? generatedAt + Math.max(1, Number(info.remaining || 1)) * 1000
-        : null,
     };
   } catch (_) {
     const isHotp = account && account.type === 'hotp';
@@ -101,13 +97,10 @@ function buildDisplayCodeInfo(account){
     return {
       id,
       code: '------',
-      baseRemaining: isHotp ? null : fallbackPeriod,
-      remaining: isHotp ? null : fallbackPeriod,
+      remainingMs: isHotp ? null : fallbackPeriod * 1000,
       period: isHotp ? null : fallbackPeriod,
       type: isHotp ? 'hotp' : 'totp',
       digits: Math.max(6, Number((account && account.digits) || 6)),
-      generatedAt,
-      nextRefreshAt: isHotp ? null : generatedAt + fallbackPeriod * 1000,
     };
   }
 }

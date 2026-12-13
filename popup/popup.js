@@ -6,6 +6,9 @@ let accounts = [];
 let visibleAccounts = [];
 let activeTab = 'manual';
 let globalTick = null;
+let clockSyncSettings = null;
+let clockSyncState = {};
+let clockSyncBusy = false;
 let syncSettings = {
   enabled:false,
   sessionId:'',
@@ -25,7 +28,8 @@ let editingAccountId = null;
 const debugTapTimes = [];
 const DEBUG_TAP_WINDOW_MS = 1600;
 let displayCodesById = new Map();
-let displayCodeRefreshInFlight = false;
+let displayCodeRefreshInFlight = null;
+let displayClockRevision = 0;
 let accountSettings = { sequence: {} };
 let dragAccountId = null;
 let touchDragState = null;
@@ -110,6 +114,30 @@ const POPUP_FALLBACK = {
   "saveEditSuccess": "Account updated",
   "settingDrawerTitle": "Setting",
   "settingSecurityTitle": "Sync & Security",
+  "clockSyncTitle": "Clock Sync",
+  "clockSyncSourcesLabel": "Time Sources",
+  "clockSyncSourceGoogle": "Google",
+  "clockSyncSourceCloudflare": "Cloudflare",
+  "clockSyncSourcesHint": "Select up to 3 sources. Requests go to the selected providers.",
+  "clockSyncMaxOffsetLabel": "Maximum Accepted Offset (seconds)",
+  "clockSyncEnableText": "Sync the clock automatically",
+  "clockSyncIntervalLabel": "Sync Interval (minutes)",
+  "clockSyncSave": "Save Settings",
+  "clockSyncNow": "Sync Now",
+  "clockSyncClear": "Clear Offset",
+  "clockSyncChooseSources": "Select 1 to 3 time sources.",
+  "clockSyncInvalidNumbers": "Enter a positive whole number for the offset limit and interval.",
+  "clockSyncLastAttempt": "Last sync: {time}",
+  "clockSyncLastResult": "Result: {result}",
+  "clockSyncOffset": "Applied offset: {offset} s",
+  "clockSyncSystemTime": "Using system time",
+  "clockSyncNever": "Never",
+  "clockSyncSuccess": "Succeeded",
+  "clockSyncFailed": "Failed",
+  "clockSyncInProgress": "Syncing clock…",
+  "clockSyncActionFailed": "Could not update clock sync. Try again.",
+  "clockSyncSettingsSaved": "Clock sync settings saved",
+  "clockSyncOffsetCleared": "Clock offset cleared",
   "settingPermissionTitle": "Permission",
   "settingDebugTitle": "Debugging",
   "vaultEnableText": "Enable local encryption",
@@ -243,6 +271,11 @@ const STATIC_TEXT_MAP = {
   editDrawerTitle: 'editDrawerTitle', editLabelIssuer: 'labelIssuer', editLabelAccount: 'labelAccount', btnSaveEdit: 'editSaveBtn',
   settingDrawerTitle: 'settingDrawerTitle', settingSecurityTitle: 'settingSecurityTitle', settingPermissionTitle: 'settingPermissionTitle',
   settingDebugTitle: 'settingDebugTitle',
+  clockSyncTitle: 'clockSyncTitle', clockSyncSourcesLabel: 'clockSyncSourcesLabel',
+  clockSyncSourceGoogle: 'clockSyncSourceGoogle', clockSyncSourceCloudflare: 'clockSyncSourceCloudflare',
+  clockSyncSourcesHint: 'clockSyncSourcesHint', clockSyncMaxOffsetLabel: 'clockSyncMaxOffsetLabel',
+  clockSyncEnableText: 'clockSyncEnableText', clockSyncIntervalLabel: 'clockSyncIntervalLabel',
+  clockSyncSave: 'clockSyncSave', clockSyncNow: 'clockSyncNow', clockSyncClear: 'clockSyncClear',
   permissionAutofillEnableText: 'permissionAutofillEnableText', permissionAutofillEnableHint: 'permissionAutofillEnableHint',
   permissionRightclickEnableQRScanText: 'permissionRightclickEnableQRScanText', permissionRightclickEnableQRScanHint: 'permissionRightclickEnableQRScanHint',
   permissionRightclickEnableAutofillText: 'permissionRightclickEnableAutofillText', permissionRightclickEnableAutofillHint: 'permissionRightclickEnableAutofillHint',
@@ -377,6 +410,10 @@ function applyStaticTranslations(){
     const opt = document.querySelector(`#fSecretFormat option[value="${value}"]`);
     if(opt) opt.textContent = label;
   }
+  if(document.querySelector('[data-settings-panel="clockSync"].active')){
+    byId('settingSectionTitle').textContent = t('clockSyncTitle');
+  }
+  updateClockSyncStatus();
   setMultilineText(byId('emptySub'), t('emptySub'));
   renderLanguageDrawer();
 }
@@ -549,12 +586,23 @@ function setNodeState(el, baseClass, stateClass){
   }
 }
 
-function startTicker(){
-  if(globalTick !== null) return;
-  globalTick = setInterval(() => {
+function scheduleDisplayTick(){
+  const now = performance.now();
+  let delay = 1000;
+  for(const acc of visibleAccounts){
+    const expiresAt = displayCodesById.get(String(acc.id || ''))?.expiresAt;
+    if(expiresAt > now) delay = Math.min(delay, expiresAt - now);
+  }
+  clearTimeout(globalTick);
+  globalTick = setTimeout(() => {
     updateVisibleCodes();
     refreshDisplayCodes().catch(() => {});
-  }, 1000);
+    scheduleDisplayTick();
+  }, Math.max(1, Math.ceil(delay)));
+}
+
+function startTicker(){
+  if(globalTick === null) scheduleDisplayTick();
 }
 
 function isVaultLocked(){
@@ -567,22 +615,15 @@ function guardVaultUnlocked(){
   return false;
 }
 function stopTicker(){
-  if(globalTick !== null){ clearInterval(globalTick); globalTick = null; }
+  if(globalTick !== null){ clearTimeout(globalTick); globalTick = null; }
 }
 
 function getDisplayCode(acc){
   const info = displayCodesById.get(String(acc.id || ''));
   if(info){
     if(info.type === 'hotp') return info;
-    const period = Math.max(1, Number(info.period || acc.period || 30));
-    const generatedAt = Number(info.generatedAt || 0);
-    const baseRemaining = Math.max(1, Number(info.baseRemaining || info.remaining || period));
-    if(!generatedAt){
-      return Object.assign({}, info, { remaining: Math.max(0, baseRemaining) });
-    }
-    const elapsed = Math.max(0, Math.floor((Date.now() - generatedAt) / 1000));
-    const remaining = Math.max(0, baseRemaining - elapsed);
-    return Object.assign({}, info, { remaining, period });
+    const remaining = Math.max(0, Math.ceil((info.expiresAt - performance.now()) / 1000));
+    return { ...info, remaining, code: remaining ? info.code : '------' };
   }
   if(acc.type === 'hotp') return { code: '------', remaining: null, period: null, counter: Math.max(0, Number(acc.counter || 0)) };
   const period = Math.max(1, Number(acc.period || 30));
@@ -611,34 +652,32 @@ function updateVisibleCodes(){
 }
 
 async function refreshDisplayCodes(){
-  if(displayCodeRefreshInFlight) return;
-  const ids = visibleAccounts.map(acc => String(acc.id || '')).filter(Boolean);
-  const now = Date.now();
-  if(!ids.length) return;
-  const visibleById = new Map(visibleAccounts.map(acc => [String(acc.id || ''), acc]));
-  const idsToFetch = ids.filter((id) => {
+  if(displayCodeRefreshInFlight) return displayCodeRefreshInFlight;
+  const startedAt = performance.now();
+  const ids = visibleAccounts.map(acc => String(acc.id || '')).filter(id => {
+    if(!id) return false;
     const cached = displayCodesById.get(id);
-    if(!cached) return true;
-    if(cached.type === 'hotp'){
-      return true;
-    }
-    const nextRefreshAt = Number(cached.nextRefreshAt || 0);
-    return !Number.isFinite(nextRefreshAt) || now >= nextRefreshAt;
+    return !cached || cached.type === 'hotp' || !(cached.expiresAt > startedAt);
   });
-  if(!idsToFetch.length) return;
-  displayCodeRefreshInFlight = true;
-  try {
-    const resp = await sendMessage({ action:'generateCodesForDisplay', ids: idsToFetch });
+  if(!ids.length) return;
+  const revision = displayClockRevision;
+  const refresh = sendMessage({ action:'generateCodesForDisplay', ids }).then(resp => {
+    if(revision !== displayClockRevision) return;
+    // Keep deadlines on the popup's monotonic clock, near the midpoint of the message round trip.
+    const sampledAt = (startedAt + performance.now()) / 2;
     for(const item of (resp.items || [])){
-      const id = String(item.id || '');
-      const acc = visibleById.get(id);
-      displayCodesById.set(id, Object.assign({}, item, {
-        counterSnapshot: item.type === 'hotp' ? Number((acc && acc.counter) || 0) : undefined,
-      }));
+      const expiresAt = item.type === 'totp' ? sampledAt + item.remainingMs : null;
+      displayCodesById.set(String(item.id || ''), { ...item, expiresAt });
     }
     updateVisibleCodes();
+    if(globalTick !== null) scheduleDisplayTick();
+  });
+  displayCodeRefreshInFlight = refresh;
+  try {
+    await refresh;
   } finally {
-    displayCodeRefreshInFlight = false;
+    displayCodeRefreshInFlight = null;
+    if(revision !== displayClockRevision) refreshDisplayCodes().catch(() => {});
   }
 }
 
@@ -1032,6 +1071,7 @@ function showSettingsSection(section){
     settingsDrawer.classList.add('is-section-open');
     settingsDrawer.scrollTop = 0;
   });
+  if(section === 'clockSync') loadClockSyncSettings();
 }
 
 function nextAccountId(){
@@ -1218,6 +1258,78 @@ async function loadSyncSettings(){
   if(resp.settings) syncSettings = Object.assign({}, syncSettings, resp.settings);
   updateSyncUi();
 }
+function clockSyncSourceInputs(){
+  return [...byId('clockSyncForm').querySelectorAll('[name="clockSyncSource"]')];
+}
+
+function updateClockSyncStatus(){
+  const { offsetMs, lastSyncAt, lastSyncResult } = clockSyncState;
+  const offset = Number.isFinite(offsetMs)
+    ? new Intl.NumberFormat(uiLanguage, { signDisplay: 'exceptZero', maximumFractionDigits: 3 }).format(offsetMs / 1000)
+    : null;
+  const result = lastSyncResult === 'success' ? t('clockSyncSuccess')
+    : lastSyncResult === 'failed' ? t('clockSyncFailed') : t('clockSyncNever');
+  byId('clockSyncMeta').textContent = [
+    offset === null ? t('clockSyncSystemTime') : tFmt('clockSyncOffset', { offset }),
+    tFmt('clockSyncLastAttempt', { time: lastSyncAt ? fmtTs(lastSyncAt) : t('clockSyncNever') }),
+    tFmt('clockSyncLastResult', { result }),
+  ].join('\n');
+  byId('clockSyncClear').disabled = clockSyncBusy || offset === null;
+}
+
+function setClockSyncBusy(busy){
+  clockSyncBusy = busy;
+  for(const control of byId('clockSyncForm').elements) control.disabled = busy;
+  byId('clockSyncClear').disabled = busy || !Number.isFinite(clockSyncState.offsetMs);
+}
+
+function showClockSyncError(key){
+  const error = byId('clockSyncError');
+  error.textContent = key ? t(key) : '';
+  error.style.display = key ? 'block' : 'none';
+  updateSettingsScrollbar();
+}
+
+function showClockSyncSettings(settings){
+  clockSyncSettings = settings;
+  for(const input of clockSyncSourceInputs()) input.checked = settings.sources.includes(input.value);
+  byId('clockSyncEnabled').checked = settings.enabled;
+  byId('clockSyncMaxOffset').value = settings.maxOffsetSeconds;
+  byId('clockSyncInterval').value = settings.intervalMinutes;
+}
+
+async function loadClockSyncSettings(){
+  if(clockSyncBusy) return;
+  setClockSyncBusy(true);
+  showClockSyncError();
+  try {
+    const { settings, state } = await sendMessage({ action: 'getClockSyncInfo' });
+    showClockSyncSettings(settings);
+    clockSyncState = state;
+    updateClockSyncStatus();
+  } catch (_) {
+    showClockSyncError('clockSyncActionFailed');
+  } finally {
+    setClockSyncBusy(false);
+  }
+}
+
+function readClockSyncSettings(){
+  const sources = clockSyncSourceInputs().filter(input => input.checked).map(input => input.value);
+  if(sources.length < 1 || sources.length > 3){
+    showClockSyncError('clockSyncChooseSources');
+    return null;
+  }
+  const maxOffsetSeconds = byId('clockSyncMaxOffset').valueAsNumber;
+  const intervalMinutes = byId('clockSyncInterval').valueAsNumber;
+  if(maxOffsetSeconds < 1 || !Number.isInteger(maxOffsetSeconds) || !Number.isSafeInteger(maxOffsetSeconds * 1000)
+    || intervalMinutes < 1 || !Number.isInteger(intervalMinutes) || !Number.isSafeInteger(intervalMinutes * 60000)){
+    showClockSyncError('clockSyncInvalidNumbers');
+    return null;
+  }
+  return { enabled: byId('clockSyncEnabled').checked, sources, maxOffsetSeconds, intervalMinutes };
+}
+
 async function loadFeatureSettings(){
   const resp = await sendMessage({ action:'getFeatureSettings' });
   if(resp.settings) featureSettings = Object.assign({}, featureSettings, resp.settings);
@@ -1545,6 +1657,48 @@ byId('settingsMenu').addEventListener('click', e => {
   const entry = e.target.closest('[data-settings-section]');
   if(entry) showSettingsSection(entry.dataset.settingsSection);
 });
+byId('clockSyncForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if(clockSyncBusy) return;
+  showClockSyncError();
+  const settings = readClockSyncSettings();
+  if(!settings) return;
+  const syncNow = e.submitter?.id === 'clockSyncNow';
+  setClockSyncBusy(true);
+  if(syncNow) byId('clockSyncMeta').textContent = t('clockSyncInProgress');
+  try {
+    if(!syncNow || JSON.stringify(settings) !== JSON.stringify(clockSyncSettings)){
+      const saved = await sendMessage({ action: 'saveClockSyncSettings', settings });
+      showClockSyncSettings(saved.settings);
+      clockSyncState = saved.state;
+    }
+    if(syncNow){
+      const response = await sendMessage({ action: 'syncClockNow' });
+      clockSyncState = response.state;
+    } else {
+      toast(t('clockSyncSettingsSaved'));
+    }
+  } catch (_) {
+    showClockSyncError('clockSyncActionFailed');
+  } finally {
+    setClockSyncBusy(false);
+    updateClockSyncStatus();
+  }
+});
+byId('clockSyncClear').addEventListener('click', async () => {
+  setClockSyncBusy(true);
+  showClockSyncError();
+  try {
+    const { state } = await sendMessage({ action: 'clearClockSyncOffset' });
+    clockSyncState = state;
+    toast(t('clockSyncOffsetCleared'));
+  } catch (_) {
+    showClockSyncError('clockSyncActionFailed');
+  } finally {
+    setClockSyncBusy(false);
+    updateClockSyncStatus();
+  }
+});
 byId('closeSync').addEventListener('click', () => {
   closeD('drawSync');
   showSettingsMenu();
@@ -1821,9 +1975,9 @@ byId('list').addEventListener('click', async e => {
     const card = codeEl.closest('.card');
     const acc = accounts.find(a => String(a.id) === card.dataset.id);
     if(!acc) return;
-    if(acc.type === 'hotp') await refreshDisplayCodes();
-    const info = getDisplayCode(acc);
-    navigator.clipboard.writeText((info && info.code) || '').then(() => toast(t('copied')));
+    if(acc.type === 'hotp' || getDisplayCode(acc).code === '------') await refreshDisplayCodes();
+    const { code } = getDisplayCode(acc);
+    if(code && code !== '------') navigator.clipboard.writeText(code).then(() => toast(t('copied')));
   }
 });
 
@@ -2070,11 +2224,24 @@ boot().catch(err => {
   toast(t('popupLoadFailed'));
 });
 
-// Imports can update settings while the action popup is open.
+// Settings and clock calibration can change while the action popup is open.
 browser.storage.onChanged.addListener((changes, area) => {
   if(area !== 'local') return;
   if(changes.uiLanguage && changes.uiLanguage.newValue !== uiLanguage) setLanguage(changes.uiLanguage.newValue).catch(() => {});
   if(changes.uiTheme) setTheme(changes.uiTheme.newValue, false);
   if(changes.syncSettings) loadSyncSettings().catch(() => {});
   if(changes.featureSettings) loadFeatureSettings().catch(() => {});
+  if(changes.clockSyncState){
+    const { oldValue, newValue } = changes.clockSyncState;
+    clockSyncState = newValue || {};
+    updateClockSyncStatus();
+    if((oldValue?.offsetMs || 0) !== (newValue?.offsetMs || 0)){
+      displayClockRevision++;
+      for(const [id, item] of displayCodesById){
+        if(item.type === 'totp') displayCodesById.delete(id);
+      }
+      updateVisibleCodes();
+      refreshDisplayCodes().catch(() => {});
+    }
+  }
 });

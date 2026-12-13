@@ -10,6 +10,7 @@ async function getTransferPreferences(){
   const ui = await browser.storage.local.get(['uiLanguage', 'uiTheme']);
   const sync = await getSyncSettings();
   const features = await getFeatureSettings();
+  const { settings: clockSyncSettings } = await getClockSyncInfo();
   return {
     uiLanguage: ui.uiLanguage || await window.Vault2FALocales.getPreferredLocaleId(),
     uiTheme: ui.uiTheme || 'auto',
@@ -21,6 +22,7 @@ async function getTransferPreferences(){
       autofillEnabled: features.autofillEnabled, rightclickEnabled: features.rightclickEnabled,
       rightclickAutofillEnabled: features.rightclickAutofillEnabled,
     },
+    clockSyncSettings,
   };
 }
 
@@ -63,6 +65,26 @@ async function validateTransferPreferences(value){
     }
     result[section] = next;
   }
+  if(Object.hasOwn(value, 'clockSyncSettings')){
+    const clockSyncSettings = validateClockSyncTransferSettings(value.clockSyncSettings);
+    if(Object.keys(clockSyncSettings).length) result.clockSyncSettings = clockSyncSettings;
+  }
+  return result;
+}
+
+function validateClockSyncTransferSettings(incoming){
+  if(!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw jsonTransferError('INVALID_PREFERENCES');
+  const normalized = normalizeClockSyncSettings(incoming);
+  const result = {};
+  for(const [key, setting] of Object.entries(normalized)){
+    if(!Object.hasOwn(incoming, key)) continue;
+    const value = incoming[key];
+    const valid = key === 'sources'
+      ? Array.isArray(value) && value.length === setting.length && setting.every((id, index) => id === value[index])
+      : value === setting;
+    if(!valid) throw jsonTransferError('INVALID_PREFERENCES');
+    result[key] = setting;
+  }
   return result;
 }
 
@@ -72,6 +94,10 @@ async function applyTransferPreferences(preferences){
   if(Object.keys(ui).length) await browser.storage.local.set(ui);
   if(preferences.syncSettings) await setSyncSettings(preferences.syncSettings);
   if(preferences.featureSettings) await setFeatureSettings(preferences.featureSettings);
+  if(preferences.clockSyncSettings){
+    const { settings } = await getClockSyncInfo();
+    await writeClockSyncSettings({ ...settings, ...preferences.clockSyncSettings });
+  }
 }
 
 async function buildJsonTransferExport(options = {}){
@@ -193,7 +219,11 @@ function importJsonTransfer(message){
   });
 }
 
-async function refreshJsonTransferRuntime(){
+async function refreshJsonTransferRuntime(refreshClockSync){
+  if(refreshClockSync){
+    const { settings, state } = await getClockSyncInfo();
+    await scheduleClockSyncAlarm(settings, state);
+  }
   await scheduleNextSyncAutoUploadAlarm();
   await setupContextMenus();
   await refreshAutofillInjectionForOpenTabs();
@@ -227,9 +257,26 @@ async function commitJsonTransfer(message, progress){
       reassignedIds: accounts.slice(existing.length).filter((account, index) => account.id !== file.accounts[index].id).length,
     });
   }
+  const persist = () => persistJsonTransfer(message, progress, {
+    accounts, encryptedPayload: file.encryptedPayload, preferences, replaceEncrypted,
+  });
+  // Serialize the clock settings snapshot, write and rollback with the clock module.
+  if(preferences?.clockSyncSettings) await queueClockSyncOperation(persist);
+  else await persist();
+  return {
+    success: true, importedEncrypted: replaceEncrypted,
+    importedCount: replaceEncrypted ? null : file.accounts.length,
+    totalAccounts: replaceEncrypted ? null : accounts.length,
+    preferencesApplied: !!preferences,
+  };
+}
+
+async function persistJsonTransfer(message, progress, { accounts, encryptedPayload, preferences, replaceEncrypted }){
   progress.stage = 'storage_snapshot';
+  const refreshClockSync = !!preferences?.clockSyncSettings;
   const keys = [ACCOUNTS_KEY, ENCRYPTED_ACCOUNTS_KEY, VAULT_SETTINGS_KEY, SYNC_SETTINGS_KEY,
     FEATURE_SETTINGS_KEY, 'uiLanguage', 'uiTheme', 'accountSettings'];
+  if(refreshClockSync) keys.push(CLOCK_SYNC_SETTINGS_KEY);
   const before = await browser.storage.local.get(keys);
   const previousUnlock = await loadSessionUnlockState();
   try {
@@ -237,7 +284,7 @@ async function commitJsonTransfer(message, progress){
     await logJsonTransfer('Account persistence started', message, {
       storageMode: replaceEncrypted ? 'replace_encrypted_vault' : before[VAULT_SETTINGS_KEY] && before[VAULT_SETTINGS_KEY].encryptionEnabled ? 'local_encrypted' : 'local_plaintext',
     });
-    if(replaceEncrypted) await replaceEncryptedVault(file.encryptedPayload, { refresh: false });
+    if(replaceEncrypted) await replaceEncryptedVault(encryptedPayload, { refresh: false });
     else await setLocalAccounts(accounts, { refresh: false });
     await logJsonTransfer('Account persistence completed', message, { vaultLocked: replaceEncrypted });
     if(message.mode === 'replace'){
@@ -254,7 +301,7 @@ async function commitJsonTransfer(message, progress){
       await logJsonTransfer('Local preferences retained', message);
     }
     progress.stage = 'runtime_refresh';
-    await refreshJsonTransferRuntime();
+    await refreshJsonTransferRuntime(refreshClockSync);
     await logJsonTransfer('Runtime settings refreshed', message, { immediateUpload: false });
   } catch (error) {
     // Storage has no transaction API: restore touched keys if any write fails.
@@ -265,7 +312,7 @@ async function commitJsonTransfer(message, progress){
       await browser.storage.local.remove(keys.filter(key => !Object.hasOwn(before, key)));
       await persistSessionUnlockState(previousUnlock);
       await scheduleVaultAutoLock();
-      await refreshJsonTransferRuntime();
+      await refreshJsonTransferRuntime(refreshClockSync);
       progress.rollback = 'completed';
       await logJsonTransfer('Rollback completed', message);
     } catch(rollbackError){
@@ -275,10 +322,4 @@ async function commitJsonTransfer(message, progress){
     }
     throw error;
   }
-  return {
-    success: true, importedEncrypted: replaceEncrypted,
-    importedCount: replaceEncrypted ? null : file.accounts.length,
-    totalAccounts: replaceEncrypted ? null : accounts.length,
-    preferencesApplied: !!preferences,
-  };
 }

@@ -4,7 +4,8 @@
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handleMessage = async () => {
     await window.Vault2FALocales.getPreferredLocaleId();
-    if(['inspectJsonImport', 'importAccountsFromJson', 'buildJsonExportPayload'].includes(message.action)
+    if(['inspectJsonImport', 'importAccountsFromJson', 'buildJsonExportPayload',
+      'getClockSyncInfo', 'saveClockSyncSettings', 'syncClockNow', 'clearClockSyncOffset'].includes(message.action)
       && (!sender || sender.id !== browser.runtime.id || !String(sender.url || '').startsWith(browser.runtime.getURL('')))){
       sendResponse({ success: false, error: 'Permission denied.', code: 'PERMISSION_DENIED' });
       return;
@@ -51,6 +52,22 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         await scheduleNextSyncAutoUploadAlarm(settings);
         sendResponse({ success: true, settings, upload: { skipped: true } });
+        return;
+      }
+      case 'getClockSyncInfo': {
+        sendResponse({ success: true, ...await getClockSyncInfo() });
+        return;
+      }
+      case 'saveClockSyncSettings': {
+        sendResponse({ success: true, ...await saveClockSyncSettings(message.settings) });
+        return;
+      }
+      case 'syncClockNow': {
+        sendResponse({ success: true, ...await runClockSync('manual') });
+        return;
+      }
+      case 'clearClockSyncOffset': {
+        sendResponse({ success: true, state: await clearClockSyncOffset() });
         return;
       }
       case 'getFeatureSettings': {
@@ -158,10 +175,11 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           throw err;
         }
+        const timestamp = await getClockSyncTimestamp();
         const matches = accounts
           .filter(account => getAccountPatterns(account).some(pattern => matchHostname(hostname, pattern)))
           .map(account => {
-            const codeInfo = buildAutofillCodeInfo(account);
+            const codeInfo = buildAutofillCodeInfo(account, timestamp);
             return {
               id: account.id,
               issuer: account.issuer || '',
@@ -190,7 +208,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(hostname && patterns.length && !patterns.some(pattern => matchHostname(hostname, pattern))){
           throw new Error('Account does not match this host.');
         }
-        const info = buildAutofillCodeInfo(account);
+        const info = buildAutofillCodeInfo(account, await getClockSyncTimestamp());
         sendResponse({
           success: true,
           id,
@@ -210,11 +228,12 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const accounts = await getLocalAccounts();
         const byId = new Map(accounts.map(acc => [String(acc.id || ''), acc]));
         const items = [];
+        const timestamp = await getClockSyncTimestamp();
         for(const id of ids){
           if(!idSet.has(id)) continue;
           const account = byId.get(id);
           if(!account) continue;
-          items.push(buildDisplayCodeInfo(account));
+          items.push(buildDisplayCodeInfo(account, timestamp));
         }
         sendResponse({ success: true, items });
         return;
@@ -325,6 +344,7 @@ if(browser.runtime && browser.runtime.onStartup){
     refreshAutofillInjectionForOpenTabs().catch(() => {});
     scheduleVaultAutoLock().catch(() => {});
     ensureSyncAutoUploadAlarm().catch(() => {});
+    checkClockSync('startup');
   });
 }
 if(browser.contextMenus && browser.contextMenus.onClicked){
@@ -342,6 +362,10 @@ if(browser.contextMenus && browser.contextMenus.onClicked){
 if(browser.alarms && browser.alarms.onAlarm){
   browser.alarms.onAlarm.addListener((alarm) => {
     if(!alarm) return;
+    if(alarm.name === CLOCK_SYNC_ALARM){
+      checkClockSync('alarm');
+      return;
+    }
     if(alarm.name === VAULT_AUTO_LOCK_ALARM){
       queueVaultOperation(() => lockVault('auto_timer_expired')).catch(() => {});
       return;
@@ -375,6 +399,7 @@ if(browser.storage && browser.storage.onChanged){
   });
 }
 
+checkClockSync('startup');
 ensureSyncAutoUploadAlarm().catch(() => {});
 scheduleVaultAutoLock().catch(() => {});
 refreshAutofillInjectionForOpenTabs().catch(() => {});

@@ -259,6 +259,11 @@
         <span class="settings-menu-label" id="settingSecurityTitle">Sync & Security</span>
         <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
       </button>
+      <button class="settings-menu-item" type="button" data-settings-section="clockSync">
+        <img class="settings-menu-logo" src="../icons/time.svg" alt="" aria-hidden="true" />
+        <span class="settings-menu-label" id="clockSyncTitle">Clock Sync</span>
+        <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
+      </button>
       <button class="settings-menu-item" type="button" data-settings-section="permission">
         <img class="settings-menu-logo" src="../icons/permission.svg" alt="" aria-hidden="true" />
         <span class="settings-menu-label" id="settingPermissionTitle">Permissions</span>
@@ -332,6 +337,43 @@
     </div>
     <div class="sync-meta" id="vaultMeta"></div>
     <div class="err" id="vaultErr"></div>
+    </div>
+    <div class="settings-section" data-settings-panel="clockSync">
+      <form id="clockSyncForm" novalidate>
+        <div class="fg clock-sync-sources" role="group" aria-labelledby="clockSyncSourcesLabel">
+          <div class="fl" id="clockSyncSourcesLabel">Time Sources</div>
+          <label class="toggle-wrap">
+            <input type="checkbox" name="clockSyncSource" value="google" checked />
+            <span id="clockSyncSourceGoogle">Google</span>
+          </label>
+          <label class="toggle-wrap">
+            <input type="checkbox" name="clockSyncSource" value="cloudflare" />
+            <span id="clockSyncSourceCloudflare">Cloudflare</span>
+          </label>
+          <div class="fhint" id="clockSyncSourcesHint">Select up to 3 sources. Requests go to the selected providers.</div>
+        </div>
+        <div class="fg">
+          <label class="fl" id="clockSyncMaxOffsetLabel" for="clockSyncMaxOffset">Maximum Accepted Offset (seconds)</label>
+          <input class="fi" id="clockSyncMaxOffset" type="number" min="1" step="1" required value="300" />
+        </div>
+        <div class="fg sync-toggle-row">
+          <label class="toggle-wrap">
+            <input type="checkbox" id="clockSyncEnabled" />
+            <span id="clockSyncEnableText">Sync the clock automatically</span>
+          </label>
+        </div>
+        <div class="fg">
+          <label class="fl" id="clockSyncIntervalLabel" for="clockSyncInterval">Sync Interval (minutes)</label>
+          <input class="fi" id="clockSyncInterval" type="number" min="1" step="1" required value="1440" />
+        </div>
+        <div class="sync-actions">
+          <button class="btn-secondary" id="clockSyncSave" type="submit" disabled>Save Settings</button>
+          <button class="btn-secondary" id="clockSyncNow" type="submit" disabled>Sync Now</button>
+          <button class="btn-secondary" id="clockSyncClear" type="button" disabled>Clear Offset</button>
+        </div>
+      </form>
+      <div class="sync-meta" id="clockSyncMeta" role="status"></div>
+      <div class="err" id="clockSyncError" role="alert"></div>
     </div>
     <div class="settings-section" data-settings-panel="permission">
     <div class="fg sync-toggle-row">
