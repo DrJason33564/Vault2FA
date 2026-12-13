@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: MIT */
+#vault2fa-inpage-qr.vault2fa-autofill{position:absolute;right:auto;top:0;left:8px;max-height:calc(100vh - 32px);overflow:auto;}
+#vault2fa-inpage-qr .vault2fa-qr__body{padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;}
+#vault2fa-inpage-qr .vault2fa-qr__close{border:0;background:transparent;color:var(--v2fa-muted);font:24px/1 system-ui;cursor:pointer;padding:4px;}
+#vault2fa-inpage-qr .vault2fa-qr__error{color:#f85149;}
+#vault2fa-inpage-qr .vault2fa-qr__success{color:#3fb950;}

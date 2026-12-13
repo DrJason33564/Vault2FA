@@ -65,7 +65,7 @@
     try {
       const result = await browserApi.storage.local.get(['uiTheme', 'uiLanguage']);
       state.theme = result.uiTheme || 'auto';
-      state.language = resolveLocaleId(result.uiLanguage);
+      state.language = await window.Vault2FALocales.getPreferredLocaleId();
       if(window.Vault2FALocales){
         await applyAutofillLocale(state.language);
       }

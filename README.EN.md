@@ -17,6 +17,7 @@
 - Optional encrypted local storage (passphrase unlock)
 - Upload backups to the cloud via Firefox Sync with a session ID
 - Manually download cloud data and overwrite local data (with confirmation)
+- Calibrate internal clock using services such as Google or/and Cloudflare
 - Import/export account data via `otpauth://` URIs, json files or QR codes
 - Reorder accounts by dragging them  
 - Support importing account from Google Authenticator and Microsoft Authenticator
@@ -46,6 +47,7 @@
 3. In **Setting**, you have:
    - Firefox Sync upload
    - Local encryption and vault lock
+   - Clock Sync
    - Permission Setting
    - Debug mode setting and log downloading
   
@@ -65,7 +67,7 @@ Exporting account data from Microsoft Authenticator is a bit more troublesome. S
 3. Open [DrJason33564/Microsoft-Authenticator-Export](https://github.com/DrJason33564/Microsoft-Authenticator-Export). If your PC runs Windows x86-64-bit, download the latest `Microsoft-Authenticator-Export.zip` file from the [Release page](https://github.com/DrJason33564/Microsoft-Authenticator-Export/releases) and extract it; if your PC runs a different operating system, please ensure you have a Python environment set up, and download `dump.py` from the repository
 4. Put `PhoneFactor` and its related files in the directory `dump.py` is in
 5. If using `Microsoft-Authenticator-Export.zip`, execute `dump.bat` ; if using local Python environment, run `python dump.py`
-6. If executed successfully, `output_[timestamp].json` will appear in the current directory. Open it with a text editor. `otpauthstr` string is the standard `otpauth://` URI we need, just import it in Vault2FA
+6. If executed successfully, `output_[timestamp].json` will appear in the current directory. Open it with a text editor. `otpauthstr` string is the standard `otpauth://` URI we need, just import it in Vault2FA  
 
 ### Security Notes
 

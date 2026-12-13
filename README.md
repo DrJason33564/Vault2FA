@@ -17,6 +17,7 @@
 - 本地存储可开启加密（口令解锁）  
 - 支持通过 Firefox Sync 按会话 ID 上传备份到云端  
 - 可手动从云端下载并覆盖本地数据（有确认提示）  
+- 通过Google、Cloudflare等服务校准插件内部时间  
 - 支持通过 `otpauth://` URI、json文件或二维码形式导入/导出账号数据
 - 通过拖动账户卡片以重新排序  
 - 支持从Google Authenticator以及微软Authenticator导入数据  
@@ -46,6 +47,7 @@
 3. 在 **设置** 中有：  
    - Firefox Sync 上传
    - 本地加密与锁定
+   - 时钟同步
    - 权限设置
    - Debug模式开关和日志下载
   

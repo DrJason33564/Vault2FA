@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vault2FA",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "A fine TOTP/HOTP 2FA extension with optional sync and auto fill.",
   "minimum_chrome_version": "102",
   "icons": {
@@ -30,7 +30,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "locales/*.lang"
+        "locales/*.lang",
+        "locales/lang.conf"
       ],
       "matches": [
         "<all_urls>"

@@ -100,8 +100,7 @@ async function generateQrCode(otpauthUri){
 
 async function init(){
   try {
-    const result = await browser.storage.local.get('uiLanguage');
-    previewLang = resolveLocaleId(result.uiLanguage);
+    previewLang = await window.Vault2FALocales.getPreferredLocaleId();
     document.documentElement.lang = previewLang;
     await loadPreviewLocale(previewLang);
 

@@ -451,6 +451,7 @@ html, body {
   display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600;
 }
 .toggle-wrap input { width:16px; height:16px; accent-color: var(--accent); }
+.clock-sync-sources .toggle-wrap + .toggle-wrap { margin-block-start: 10px; }
 .sync-actions { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
 .btn-secondary, .btn-danger {
   width:100%; border-radius:var(--rs); font-family:inherit; font-size:13px; font-weight:600;

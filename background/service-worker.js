@@ -12,10 +12,12 @@ importScripts(
   'debug.js',
   'storage-vault.js',
   '../migration/google.js',
+  'clock-sync.js',
   'otp-account.js',
   'qr-background.js',
   'sync.js',
   'autofill-background.js',
   'context-menu.js',
+  'json-transfer.js',
   'background.js'
 );

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vault2FA",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "A fine TOTP/HOTP 2FA extension for Firefox with optional sync and auto fill.",
   "icons": {
     "16": "icons/icon16.png",
@@ -27,11 +27,13 @@
       "background/debug.js",
       "background/storage-vault.js",
       "migration/google.js",
+      "background/clock-sync.js",
       "background/otp-account.js",
       "background/qr-background.js",
       "background/sync.js",
       "background/autofill-background.js",
       "background/context-menu.js",
+      "background/json-transfer.js",
       "background/background.js"
     ]
   },
@@ -42,7 +44,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "locales/*.lang"
+        "locales/*.lang",
+        "locales/lang.conf"
       ],
       "matches": [
         "<all_urls>"

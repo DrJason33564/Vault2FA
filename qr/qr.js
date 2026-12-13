@@ -14,8 +14,8 @@ const QR_FALLBACK = {
   dzTitle: 'Drop a QR image here',
   dzSub: 'or click to choose a file',
   waiting: 'Waiting for a QR code image…',
-  resultSub: 'Account added to Vault 2FA — you can close this tab.',
-  hint: 'Tip: you can scan a QR code from webpage directly through right-clicking on it.',
+  resultSub: 'Accounts added to Vault 2FA.',
+  hint: 'Tip: right-click a QR image on a web page to scan it here.|You can also drop or select a QR image on this page.',
   notImage: 'Please drop an image file.',
   scanning: 'Scanning…',
   qrLibFail: 'QR decoder failed to load.',
@@ -27,10 +27,13 @@ const QR_FALLBACK = {
   addFail: 'Could not add account: ',
   loadingFromImage: 'Loading image from web page…',
   loadImageFail: 'Could not load the selected image: ',
-  migrationAccountsAdded: 'Account imported from third-party source - you can close this tab.',
+  migrationAccountsAdded: 'Imported {count} account(s) from a third-party source.',
 };
 let qrLang = DEFAULT_LOCALE_ID;
 let qrStatusBusy = false;
+let qrTheme = 'auto';
+let hintLanguage = '';
+let scanGeneration = 0;
 
 async function loadQrLocale(localeId){
   if(!window.Vault2FALocales) return;
@@ -41,7 +44,7 @@ async function loadQrLocale(localeId){
 
 
 function applyTheme(){
-  const light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  const light = qrTheme === 'light' || (qrTheme === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
 }
 
@@ -89,13 +92,18 @@ function applyQrI18n(){
     document.getElementById('status').textContent = qrt('waiting');
   }
   document.getElementById('resultSub').textContent = qrt('resultSub');
-  document.getElementById('qrHint').textContent = qrt('hint');
+  if(hintLanguage !== qrLang){
+    document.getElementById('qrHint').textContent = window.Vault2FALocales.pickHint(qrt('hint'), QR_FALLBACK.hint);
+    hintLanguage = qrLang;
+  }
 }
 
 const qrLocaleReady = (async () => {
   try {
-    const result = await browser.storage.local.get('uiLanguage');
-    qrLang = resolveLocaleId(result.uiLanguage);
+    const result = await browser.storage.local.get('uiTheme');
+    qrTheme = result.uiTheme || 'auto';
+    qrLang = await window.Vault2FALocales.getPreferredLocaleId();
+    applyTheme();
   } catch (_) {
     qrLang = DEFAULT_LOCALE_ID;
   }
@@ -151,126 +159,10 @@ async function processImageUrlFromQuery(){
   }
 }
 
-async function imageDataFromFile(file){
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-  if(window.createImageBitmap){
-    let bitmap;
-    try {
-      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    } catch (_) {
-      bitmap = await createImageBitmap(file);
-    }
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    ctx.drawImage(bitmap, 0, 0);
-    if(bitmap.close) bitmap.close();
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
-  }
-
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image load failed.'));
-      el.src = url;
-    });
-    canvas.width = img.naturalWidth || img.width;
-    canvas.height = img.naturalHeight || img.height;
-    ctx.drawImage(img, 0, 0);
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function buildDecodeCandidates(imageData){
-  const maxDimension = Math.max(imageData.width, imageData.height);
-  const isLargeImage = maxDimension > 2000;
-  // 对高像素相机图片先扫描较小候选图，避免在原图正反色解码上浪费时间。
-  const targetMaxDimensions = isLargeImage ? [1200, 1600, 900, 700, 500, 'full'] : ['full', 1600, 1200, 900, 700, 500];
-  const seenSizes = new Set();
-
-  return targetMaxDimensions.reduce((candidates, targetMaxDimension) => {
-    const ratio = targetMaxDimension === 'full' ? 1 : Math.min(1, targetMaxDimension / maxDimension);
-    const width = Math.max(1, Math.round(imageData.width * ratio));
-    const height = Math.max(1, Math.round(imageData.height * ratio));
-    const sizeKey = `${width}x${height}`;
-    if(seenSizes.has(sizeKey)) return candidates;
-    seenSizes.add(sizeKey);
-    candidates.push({
-      name: ratio === 1 ? 'full' : `scaled-${width}x${height}`,
-      width,
-      height,
-      data: resizeImageData(imageData, width, height),
-    });
-    return candidates;
-  }, []);
-}
-
-function resizeImageData(imageData, width, height){
-  if(width === imageData.width && height === imageData.height) return imageData.data;
-  const src = imageData.data;
-  const dst = new Uint8ClampedArray(width * height * 4);
-  const xRatio = imageData.width / width;
-  const yRatio = imageData.height / height;
-  for(let y = 0; y < height; y++){
-    const sy = Math.min(imageData.height - 1, Math.floor(y * yRatio));
-    for(let x = 0; x < width; x++){
-      const sx = Math.min(imageData.width - 1, Math.floor(x * xRatio));
-      const sIdx = (sy * imageData.width + sx) * 4;
-      const dIdx = (y * width + x) * 4;
-      dst[dIdx] = src[sIdx];
-      dst[dIdx + 1] = src[sIdx + 1];
-      dst[dIdx + 2] = src[sIdx + 2];
-      dst[dIdx + 3] = src[sIdx + 3];
-    }
-  }
-  return dst;
-}
-
-
-function toJsQrInversionAttempt(inversionAttempt){
-  // jsQR 1.4.0 does not build the inverted matrix for `onlyInvert`,
-  // which can make its locator receive an undefined matrix. `invertFirst`
-  // starts with the same inverted scan while keeping the vendored library intact.
-  return inversionAttempt === 'onlyInvert' ? 'invertFirst' : inversionAttempt;
-}
-
-async function decodeQrText(file){
-  if(typeof window.jsQR !== 'function') throw new Error(qrt('qrLibFail'));
-  const imageData = await imageDataFromFile(file);
-  await debugInfo('QR image payload prepared for decoder', {
-    width: imageData.width,
-    height: imageData.height,
-    pixelBytes: imageData.data ? imageData.data.length : 0,
-    pixelSha256: await sha256Hex(imageData.data),
-  });
-  const candidates = buildDecodeCandidates(imageData);
-  const inversionAttempts = ['dontInvert', 'onlyInvert'];
-  for(const candidate of candidates){
-    for(const inversionAttempt of inversionAttempts){
-      const startedAt = Date.now();
-      const jsQrInversionAttempt = toJsQrInversionAttempt(inversionAttempt);
-      const result = window.jsQR(candidate.data, candidate.width, candidate.height, { inversionAttempts: jsQrInversionAttempt });
-      await debugInfo('QR decode attempt', {
-        candidate: candidate.name,
-        inversionAttempt,
-        jsQrInversionAttempt,
-        width: candidate.width,
-        height: candidate.height,
-        elapsedMs: Date.now() - startedAt,
-        hasValue: !!(result && result.data),
-      });
-      if(result && result.data) return result.data;
-    }
-  }
-  return '';
-}
-
 async function process(file){
+  await qrLocaleReady;
+  const current = ++scanGeneration;
+  resultEl.classList.remove('show');
   showStatus(qrt('scanning')); hideErr();
   await debugInfo('QR scan started', {
     fileName: file && file.name ? file.name : '',
@@ -278,7 +170,7 @@ async function process(file){
     fileSize: file && typeof file.size === 'number' ? file.size : null,
   });
   try{
-    const rawValue = await decodeQrText(file);
+    const rawValue = await window.Vault2FAQrDecoder.decodeQrText(file, { translate: qrt, debug: debugInfo });
     const rawText = rawValue ? String(rawValue) : '';
     const isMigrationUri = /^otpauth-migration:\/\//i.test(rawText);
     await debugInfo('QR decode result', {
@@ -289,6 +181,7 @@ async function process(file){
     });
     if(!rawValue) throw new Error(qrt('qrEmpty'));
 
+    if(current !== scanGeneration) return;
     const isStandardOtpAuthUri = rawText.startsWith('otpauth://');
     const isNonOtpAuthQrPayload = !isStandardOtpAuthUri;
     await debugInfo('QR -> background request', {
@@ -398,15 +291,6 @@ async function debugInfo(message, context){
     // Ignore debug logging errors to keep QR flow unaffected.
   }
 }
-async function sha256Hex(bytes){
-  try {
-    if(!bytes || !bytes.buffer) return '';
-    const hash = await crypto.subtle.digest('SHA-256', bytes.buffer);
-    return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  } catch (_) {
-    return '';
-  }
-}
 function showStatus(msg){
   statusEl.textContent = msg;
   qrStatusBusy = !!msg && msg !== qrt('waiting');
@@ -415,3 +299,15 @@ function hideErr(){ errEl.textContent=''; errEl.classList.remove('show'); }
 function showErr(msg){ errEl.textContent=msg; errEl.classList.add('show'); showStatus(''); }
 
 processImageUrlFromQuery().catch(() => {});
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if(area !== 'local') return;
+  if(changes.uiTheme){ qrTheme = changes.uiTheme.newValue || 'auto'; applyTheme(); }
+  if(changes.uiLanguage){
+    window.Vault2FALocales.getPreferredLocaleId().then(async locale => {
+      qrLang = locale;
+      await loadQrLocale(locale);
+      applyQrI18n();
+    }).catch(() => {});
+  }
+});

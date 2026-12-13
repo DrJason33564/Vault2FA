@@ -22,6 +22,14 @@ let unlockedCrypto = null; // { salt, key }
 const SESSION_UNLOCKED_CRYPTO_KEY = 'sessionUnlockedCrypto';
 const VAULT_AUTO_LOCK_ALARM = 'vaultAutoLock';
 
+// Serialize complete read/modify/write operations, including locks and imports.
+let vaultOperationTail = Promise.resolve();
+function queueVaultOperation(operation){
+  const result = vaultOperationTail.then(operation);
+  vaultOperationTail = result.catch(() => {});
+  return result;
+}
+
 async function loadSessionUnlockState(){
   if(unlockedCrypto && unlockedCrypto.salt && unlockedCrypto.key) return unlockedCrypto;
   if(!browser.storage || !browser.storage.session) return null;
@@ -66,7 +74,8 @@ async function scheduleVaultAutoLock(){
   }
   const delayMinutes = normalizeAutoLockMinutes(vault.autoLockMinutes);
   if(browser.alarms && typeof browser.alarms.create === 'function'){
-    browser.alarms.create(VAULT_AUTO_LOCK_ALARM, { delayInMinutes: delayMinutes });
+    const unlockedAt = vault.lastUnlockedAt || Date.now();
+    browser.alarms.create(VAULT_AUTO_LOCK_ALARM, { when: Math.max(Date.now(), unlockedAt + delayMinutes * 60000) });
   }
 }
 
@@ -257,24 +266,24 @@ async function getLocalAccounts(){
   return decryptJson(payload, state.key, state.salt);
 }
 
-async function setLocalAccounts(accounts){
+async function setLocalAccounts(accounts, { refresh = true } = {}){
   const vault = await getVaultSettings();
   const list = Array.isArray(accounts) ? accounts : [];
   if(!vault.encryptionEnabled){
     await setPlainAccounts(list);
-    await refreshAutofillInjectionForOpenTabs();
+    if(refresh) await refreshAutofillInjectionForOpenTabs();
     return;
   }
   const state = await requireUnlockedCrypto();
   const salt = state.salt || vault.salt;
   const payload = await encryptJson(list, state.key, salt);
   await setEncryptedPayload(payload);
-  await appendDebugInfo('Vault payload encrypted and stored', {
+  await appendDebugInfoSafely('Vault payload encrypted and stored', {
     trigger: 'setLocalAccounts',
     accountCount: list.length,
     header: getPayloadHeaderForLog(payload),
   });
-  await refreshAutofillInjectionForOpenTabs();
+  if(refresh) await refreshAutofillInjectionForOpenTabs();
 }
 
 async function unlockVault(passphrase){
@@ -293,14 +302,14 @@ async function unlockVault(passphrase){
       const migratedPayload = await encryptJson(decryptedAccounts, key, activeSalt);
       await setEncryptedPayload(migratedPayload);
       await setVaultSettings({ salt: null });
-      await appendDebugInfo('Vault payload migrated to latest header', {
+      await appendDebugInfoSafely('Vault payload migrated to latest header', {
         migrationReason,
         fromHeader: getPayloadHeaderForLog(payload),
         toHeader: getPayloadHeaderForLog(migratedPayload),
         accountCount: Array.isArray(decryptedAccounts) ? decryptedAccounts.length : 0,
       });
     } else if(isLegacyEncryptedPayload(payload)){
-      await appendDebugInfo('Vault payload legacy detected but not migrated', {
+      await appendDebugInfoSafely('Vault payload legacy detected but not migrated', {
         note: 'legacy payload does not match supported migration paths',
       });
     }
@@ -325,7 +334,7 @@ async function enableEncryption(passphrase){
   await persistSessionUnlockState({ salt, key });
   const payload = await encryptJson(accounts, key, salt);
   await setEncryptedPayload(payload);
-  await appendDebugInfo('Vault encryption enabled and payload stored', {
+  await appendDebugInfoSafely('Vault encryption enabled and payload stored', {
     trigger: 'enableEncryption',
     accountCount: accounts.length,
     header: getPayloadHeaderForLog(payload),
@@ -367,7 +376,7 @@ async function getVaultStatus(){
 async function lockVault(trigger = 'manual'){
   const vault = await getVaultSettings();
   if(!vault.encryptionEnabled){
-    await appendDebugInfo('Vault lock requested but encryption is disabled', { trigger });
+    await appendDebugInfoSafely('Vault lock requested but encryption is disabled', { trigger });
     return {
       success: false,
       code: 'NEED_ENCRYPTION_FIRST',
@@ -378,6 +387,45 @@ async function lockVault(trigger = 'manual'){
   }
   await persistSessionUnlockState(null);
   await clearVaultAutoLockAlarm();
-  await appendDebugInfo('Vault locked', { trigger });
+  await appendDebugInfoSafely('Vault locked', { trigger });
   return { success: true, unlocked: false, encryptionEnabled: true };
+}
+
+// File decryption must not replace the local vault's key or unlock state.
+async function decryptImportedAccounts(payload, passphrase){
+  validateImportedPayload(payload);
+  try {
+    if(!passphrase) throw new Error('Missing passphrase.');
+    const key = await deriveKey(passphrase, payload.salt);
+    const accounts = await decryptJson(payload, key, payload.salt);
+    if(!Array.isArray(accounts)) throw new Error('Invalid account array.');
+    return accounts;
+  } catch (_) {
+    throw Object.assign(new Error('Could not decrypt the file.'), { code: 'DECRYPT_FAILED' });
+  }
+}
+
+function validateImportedPayload(payload){
+  try {
+    if(!hasVersionedPayloadHeader(payload) || typeof payload.data !== 'string') throw new Error();
+    if(bytesFromB64(payload.salt).length !== 16 || bytesFromB64(payload.iv).length !== 12
+      || bytesFromB64(payload.data).length < 16) throw new Error();
+  } catch (_) {
+    throw Object.assign(new Error('Invalid encrypted payload.'), { code: 'INVALID_ENCRYPTED_PAYLOAD' });
+  }
+}
+
+// Shared by JSON import and sync download; session keys must be cleared too.
+async function replaceEncryptedVault(payload, { refresh = true } = {}){
+  validateImportedPayload(payload);
+  await persistSessionUnlockState(null);
+  await clearVaultAutoLockAlarm();
+  await browser.storage.local.set({
+    [ENCRYPTED_ACCOUNTS_KEY]: payload,
+    [ACCOUNTS_KEY]: [],
+    [VAULT_SETTINGS_KEY]: Object.assign({}, await getVaultSettings(), {
+      encryptionEnabled: true, salt: null, lastUnlockedAt: null,
+    }),
+  });
+  if(refresh) await refreshAutofillInjectionForOpenTabs();
 }
